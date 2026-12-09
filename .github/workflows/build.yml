@@ -13,32 +13,28 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
-      - name: Install Android SDK Packages
+      - name: Install Android SDK platform
         run: |
-          sdkmanager --install \
-            "platforms;android-36-ext1" \
-            "build-tools;36.0.0" \
-            "platform-tools"
+          sdkmanager "platforms;android-36-ext1" "build-tools;36.0.0"
 
-      - name: Accept Android Licenses
-        run: yes | sdkmanager --licenses || true
-
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Debug Keystore
+      - name: Prepare debug signing key
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
@@ -50,7 +46,7 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Build APK
+      - name: Build debug APK
         run: |
           chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
