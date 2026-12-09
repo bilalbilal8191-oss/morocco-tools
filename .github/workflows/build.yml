@@ -2,17 +2,16 @@
 name: Build Android APK
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build APK
+    name: Build Morocco Tools APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -36,69 +35,110 @@ jobs:
             exit 1
           fi
 
+          SDKMANAGER=$(find "$SDK/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | sort -V | tail -1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Find or Extract Android Project
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$SDK" --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+      - name: Extract Android Project
         shell: bash
         run: |
-          mkdir -p .ci-unpacked
+          mkdir -p extracted-project
 
-          # Search for an existing Gradle wrapper
           WRAPPER=$(find . -type f -name gradlew \
             -not -path './.git/*' \
-            -not -path './.ci-unpacked/*' \
+            -not -path './extracted-project/*' \
             -print -quit)
 
-          # Extract ZIP archives if wrapper was not found
           if [ -z "$WRAPPER" ]; then
-            while IFS= read -r -d '' ZIP; do
-              NAME=$(basename "$ZIP" .zip)
-              DEST=".ci-unpacked/$NAME"
-              mkdir -p "$DEST"
-              echo "Extracting: $ZIP"
-              unzip -oq "$ZIP" -d "$DEST"
-            done < <(find . -type f -iname '*.zip' \
-              -not -path './.git/*' \
-              -not -path './.ci-unpacked/*' -print0)
+            ZIP=$(find . -maxdepth 2 -type f \
+              -iname '*.zip' -print -quit)
 
-            WRAPPER=$(find . -type f -name gradlew \
-              -not -path './.git/*' \
-              -print -quit)
+            if [ -z "$ZIP" ]; then
+              echo "Project ZIP not found"
+              exit 1
+            fi
+
+            unzip -oq "$ZIP" -d extracted-project
+
+            WRAPPER=$(find extracted-project \
+              -type f -name gradlew -print -quit)
           fi
 
           if [ -z "$WRAPPER" ]; then
-            echo "ERROR: Gradle wrapper not found."
-            echo "Repository files:"
-            find . -maxdepth 4 -type f | head -200
+            echo "Gradle wrapper not found"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$WRAPPER")
+          PROJECT_DIR=$(cd "$(dirname "$WRAPPER")" && pwd)
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Found Gradle wrapper: $WRAPPER"
-          echo "Project directory: $PROJECT_DIR"
+          echo "Project found: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Generate Debug Keystore
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
+          fi
 
       - name: Build Android APK
         shell: bash
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          chmod +x gradlew
+          chmod +x ./gradlew
           ./gradlew --version
-          ./gradlew --no-daemon --stacktrace assembleDebug
 
-      - name: Find APK
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            assembleDebug
+
+        working-directory: ${{ env.PROJECT_DIR }}
+
+      - name: Verify APK
         shell: bash
         run: |
-          find "${PROJECT_DIR}" -type f -name '*.apk' -print
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "APK was not generated"
+            find "$PROJECT_DIR" -name '*.apk'
+            exit 1
+          fi
+
+          echo "APK successfully generated"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: morocco-tools-apk
-          path: |
-            ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
+          name: Morocco-Tools-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
